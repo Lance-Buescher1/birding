@@ -165,6 +165,8 @@ export const DashboardScreen = () => {
           score: best?.score.total ?? 50,
           weather: "Wind and rain evaluated from local weather feed",
           localFoodContext: "Nearby ecological observations analyzed",
+          latitude: topTarget.latitude,
+          longitude: topTarget.longitude,
         });
         setSummary(aiSummary);
       } catch (error) {
