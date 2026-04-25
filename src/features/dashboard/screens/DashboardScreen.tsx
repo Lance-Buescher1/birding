@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { isAxiosError } from "axios";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { buildDiscoveryFeed } from "@/features/discovery/services/discoveryEngine";
+import { BirdingMap } from "@/features/dashboard/components/BirdingMap";
 import { EthicsWarningModal } from "@/features/ethics/components/EthicsWarningModal";
 import { isSensitiveSpecies } from "@/features/ethics/sensitiveSpeciesCodes";
 import { exportFieldLogsCsv } from "@/features/logging/services/fieldLogExportService";
@@ -9,11 +10,21 @@ import { importLifeListFromPicker } from "@/features/logging/services/lifeListIm
 import { scoreSightingAsHotspot } from "@/features/reliability/services/reliabilityService";
 import { buildDashboardSummary } from "@/services/gemini/geminiService";
 import { fetchRecentSightings } from "@/services/ebird/ebirdService";
+import {
+  loadLocationPreference,
+  resolveCurrentGpsLocation,
+  saveLocationPreference,
+} from "@/services/location/locationPreferenceService";
+import {
+  fetchWeatherSnapshot,
+  getWeatherTileUrlTemplate,
+  isWeatherTileOverlayAvailable,
+  WeatherSnapshot,
+} from "@/services/weather/openWeatherService";
 import { loadFieldLogs } from "@/storage/fieldLogStore";
 import { loadLifeList } from "@/storage/lifeListStore";
-import { HotspotScore, RecentSighting } from "@/types/domain";
+import { HotspotScore, RecentSighting, UserLocationPreference } from "@/types/domain";
 
-const FALLBACK_COORDS = { latitude: 40.7128, longitude: -74.006 };
 const DEFAULT_SUMMARY =
   "Environmental services are temporarily unavailable. Discovery targets are still updated.";
 
@@ -47,8 +58,15 @@ export const DashboardScreen = () => {
   const [topHotspot, setTopHotspot] = useState<HotspotScore | null>(null);
   const [summary, setSummary] = useState("Load sightings to generate your birding brief.");
   const [warningVisible, setWarningVisible] = useState(false);
+  const [selectedLocation, setSelectedLocation] = useState<UserLocationPreference | null>(null);
+  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+  const [weatherByTargetId, setWeatherByTargetId] = useState<Record<string, WeatherSnapshot>>({});
+  const [showWeatherTileOverlay, setShowWeatherTileOverlay] = useState(true);
 
-  const discoveryTargets = useMemo(() => buildDiscoveryFeed(sightings, []), [sightings]);
+  const discoveryTargets = useMemo(() => buildDiscoveryFeed(sightings, []).slice(0, 10), [sightings]);
+  const weatherTileUrl = useMemo(() => getWeatherTileUrlTemplate(), []);
+
+  const targetIdFor = (target: RecentSighting): string => `${target.speciesCode}-${target.locationName}`;
 
   const handleImportLifeList = async () => {
     try {
@@ -63,17 +81,65 @@ export const DashboardScreen = () => {
     }
   };
 
+  const ensureLocationSelection = async (): Promise<UserLocationPreference> => {
+    if (selectedLocation) {
+      return selectedLocation;
+    }
+
+    const loaded = await loadLocationPreference();
+    setSelectedLocation(loaded);
+    return loaded;
+  };
+
+  const updateLocation = async (location: UserLocationPreference): Promise<void> => {
+    setSelectedLocation(location);
+    await saveLocationPreference(location);
+  };
+
+  const handleUseMyLocation = async () => {
+    try {
+      const gps = await resolveCurrentGpsLocation();
+      if (!gps) {
+        Alert.alert("Location denied", "Using your saved manual location instead.");
+        return;
+      }
+
+      await updateLocation(gps);
+      Alert.alert("Location updated", "Now using your current GPS position.");
+    } catch (error) {
+      Alert.alert("Location error", String(error));
+    }
+  };
+
+  const handleSetManualLocation = async (latitude: number, longitude: number) => {
+    try {
+      await updateLocation({
+        mode: "manual",
+        latitude,
+        longitude,
+        label: "Manual map pin",
+      });
+      Alert.alert("Manual location saved", "Refresh targets to use this location.");
+    } catch (error) {
+      Alert.alert("Save location failed", String(error));
+    }
+  };
+
   const handleRefreshTargets = async () => {
     try {
       const warnings: string[] = [];
+      const location = await ensureLocationSelection();
       const list = await loadLifeList();
       setLifeListCount(list.length);
 
-      const recent = await fetchRecentSightings(FALLBACK_COORDS.latitude, FALLBACK_COORDS.longitude);
+      const recent = await fetchRecentSightings(location.latitude, location.longitude);
       setSightings(recent);
       if (recent.length === 0) {
         return;
       }
+
+      const topTen = buildDiscoveryFeed(recent, list).slice(0, 10);
+      setSelectedTargetId(targetIdFor(topTen[0] ?? recent[0]));
 
       let best: HotspotScore | null = null;
       try {
@@ -84,7 +150,7 @@ export const DashboardScreen = () => {
         setTopHotspot(null);
       }
 
-      const topTarget = buildDiscoveryFeed(recent, list)[0];
+      const topTarget = topTen[0];
       if (!topTarget) {
         return;
       }
@@ -104,6 +170,26 @@ export const DashboardScreen = () => {
       } catch (error) {
         warnings.push(getAxiosFailureLabel(error));
         setSummary(DEFAULT_SUMMARY);
+      }
+
+      const tileAvailable = await isWeatherTileOverlayAvailable(location.latitude, location.longitude);
+      setShowWeatherTileOverlay(tileAvailable);
+      if (!tileAvailable) {
+        const weatherResults = await Promise.allSettled(
+          topTen.map(async (target) => ({
+            targetId: targetIdFor(target),
+            weather: await fetchWeatherSnapshot(target.latitude, target.longitude),
+          })),
+        );
+        const weatherMap = weatherResults.reduce<Record<string, WeatherSnapshot>>((acc, result) => {
+          if (result.status === "fulfilled") {
+            acc[result.value.targetId] = result.value.weather;
+          }
+          return acc;
+        }, {});
+        setWeatherByTargetId(weatherMap);
+      } else {
+        setWeatherByTargetId({});
       }
 
       if (warnings.length > 0) {
@@ -130,12 +216,31 @@ export const DashboardScreen = () => {
     }
   };
 
+  React.useEffect(() => {
+    loadLocationPreference()
+      .then((location) => {
+        setSelectedLocation(location);
+      })
+      .catch(() => {
+        // Keep dashboard usable without persisted location.
+      });
+  }, []);
+
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>Birding Dashboard</Text>
       <Text style={styles.meta}>Life List Entries: {lifeListCount}</Text>
+      <Text style={styles.meta}>
+        Search Origin:{" "}
+        {selectedLocation
+          ? `${selectedLocation.mode.toUpperCase()} (${selectedLocation.latitude.toFixed(3)}, ${selectedLocation.longitude.toFixed(3)})`
+          : "Loading..."}
+      </Text>
 
       <View style={styles.buttonRow}>
+        <Pressable style={styles.button} onPress={handleUseMyLocation}>
+          <Text style={styles.buttonText}>Use My Location (GPS)</Text>
+        </Pressable>
         <Pressable style={styles.button} onPress={handleImportLifeList}>
           <Text style={styles.buttonText}>Import Life List CSV</Text>
         </Pressable>
@@ -148,9 +253,51 @@ export const DashboardScreen = () => {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Discovery Targets</Text>
-        <Text>{discoveryTargets[0]?.commonName ?? "No targets yet"}</Text>
-        <Text>{discoveryTargets[0]?.badge ?? "No badge assigned"}</Text>
+        <Text style={styles.cardTitle}>Bird + Weather Map</Text>
+        {selectedLocation ? (
+          <>
+            <BirdingMap
+              location={selectedLocation}
+              targets={discoveryTargets}
+              selectedTargetId={selectedTargetId}
+              weatherByTargetId={weatherByTargetId}
+              showWeatherBadges={!showWeatherTileOverlay}
+              showWeatherTile={showWeatherTileOverlay}
+              weatherTileUrl={weatherTileUrl}
+              onSelectTarget={setSelectedTargetId}
+              onLongPressLocation={handleSetManualLocation}
+            />
+            <Text style={styles.hintText}>
+              Long-press map to set manual location. Weather mode:{" "}
+              {showWeatherTileOverlay ? "Tile overlay" : "Hotspot badges fallback"}.
+            </Text>
+          </>
+        ) : (
+          <Text>Loading location...</Text>
+        )}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Top 10 Discovery Targets</Text>
+        {discoveryTargets.length === 0 ? (
+          <Text>No targets yet</Text>
+        ) : (
+          discoveryTargets.map((target, index) => {
+            const targetId = targetIdFor(target);
+            const weather = weatherByTargetId[targetId];
+            return (
+              <Pressable key={targetId} style={styles.rankRow} onPress={() => setSelectedTargetId(targetId)}>
+                <Text style={styles.rankText}>
+                  #{index + 1} {target.commonName} {target.badge ? `(${target.badge})` : ""}
+                </Text>
+                <Text style={styles.rankMeta}>
+                  {target.locationName}
+                  {weather ? ` | Wind ${Math.round(weather.windDegrees)}°` : ""}
+                </Text>
+              </Pressable>
+            );
+          })
+        )}
       </View>
 
       <View style={styles.card}>
@@ -201,5 +348,22 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontWeight: "700",
+  },
+  hintText: {
+    marginTop: 8,
+    fontSize: 12,
+    color: "#475569",
+  },
+  rankRow: {
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "#e2e8f0",
+  },
+  rankText: {
+    fontWeight: "600",
+  },
+  rankMeta: {
+    color: "#475569",
+    fontSize: 12,
   },
 });

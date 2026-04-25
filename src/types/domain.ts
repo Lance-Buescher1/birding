@@ -61,3 +61,12 @@ export interface CachedPayload<T> {
   updatedAt: string;
   payload: T;
 }
+
+export type LocationSelectionMode = "gps" | "manual";
+
+export interface UserLocationPreference {
+  mode: LocationSelectionMode;
+  latitude: number;
+  longitude: number;
+  label?: string;
+}

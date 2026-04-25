@@ -24,7 +24,8 @@
     "json-2-csv": "^5.5.10",
     "react": "19.1.0",
     "react-native": "0.81.5",
-    "react-native-dotenv": "^3.4.11"
+    "react-native-dotenv": "^3.4.11",
+    "react-native-maps": "1.20.1"
   },
   "private": true,
   "devDependencies": {

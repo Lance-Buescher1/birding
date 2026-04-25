@@ -4,4 +4,5 @@ export const STORAGE_KEYS = {
   recentSightingsCache: "birding/recent-sightings-cache",
   hotspotsCache: "birding/hotspots-cache",
   ethicalAcknowledgements: "birding/ethical-acknowledgements",
+  userLocationPreference: "birding/user-location-preference",
 } as const;
