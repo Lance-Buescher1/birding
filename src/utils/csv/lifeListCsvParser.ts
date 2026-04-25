@@ -1,5 +1,5 @@
-import { parse } from "csv-parse/sync";
 import { LifeListEntry } from "@/types/domain";
+import { csvToRows } from "@/utils/csv/csvRuntimeUtils";
 import { toLifeListEntry } from "@/utils/csv/lifeListValidators";
 
 interface CsvRow {
@@ -12,12 +12,18 @@ export interface ParseResult {
 }
 
 export const parseLifeListCsv = (csvText: string): ParseResult => {
-  const rows = parse(csvText, {
-    columns: true,
-    skip_empty_lines: true,
-    bom: true,
-    trim: true,
-  }) as CsvRow[];
+  const rawRows = csvToRows(csvText);
+  if (rawRows.length === 0) {
+    return { entries: [], rejectedRows: 0 };
+  }
+
+  const headers = rawRows[0];
+  const rows: CsvRow[] = rawRows.slice(1).map((rawRow) => {
+    return headers.reduce<CsvRow>((acc, header, idx) => {
+      acc[header] = rawRow[idx] ?? "";
+      return acc;
+    }, {});
+  });
 
   const entries: LifeListEntry[] = [];
   let rejectedRows = 0;

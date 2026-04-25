@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { isAxiosError } from "axios";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { buildDiscoveryFeed } from "@/features/discovery/services/discoveryEngine";
 import { EthicsWarningModal } from "@/features/ethics/components/EthicsWarningModal";
@@ -13,6 +14,32 @@ import { loadLifeList } from "@/storage/lifeListStore";
 import { HotspotScore, RecentSighting } from "@/types/domain";
 
 const FALLBACK_COORDS = { latitude: 40.7128, longitude: -74.006 };
+const DEFAULT_SUMMARY =
+  "Environmental services are temporarily unavailable. Discovery targets are still updated.";
+
+const getAxiosFailureLabel = (error: unknown): string => {
+  if (!isAxiosError(error)) {
+    return "Unknown service";
+  }
+
+  const status = error.response?.status;
+  const requestUrl = error.config?.url ?? "";
+
+  if (requestUrl.includes("openweathermap")) {
+    return `OpenWeather (${status ?? "network"})`;
+  }
+  if (requestUrl.includes("generativelanguage.googleapis")) {
+    return `Gemini (${status ?? "network"})`;
+  }
+  if (requestUrl.includes("inaturalist")) {
+    return `iNaturalist (${status ?? "network"})`;
+  }
+  if (requestUrl.includes("sunrise-sunset")) {
+    return `Sunrise-Sunset (${status ?? "network"})`;
+  }
+
+  return `API (${status ?? "network"})`;
+};
 
 export const DashboardScreen = () => {
   const [lifeListCount, setLifeListCount] = useState(0);
@@ -38,6 +65,7 @@ export const DashboardScreen = () => {
 
   const handleRefreshTargets = async () => {
     try {
+      const warnings: string[] = [];
       const list = await loadLifeList();
       setLifeListCount(list.length);
 
@@ -47,8 +75,14 @@ export const DashboardScreen = () => {
         return;
       }
 
-      const best = await scoreSightingAsHotspot(recent[0]);
-      setTopHotspot(best);
+      let best: HotspotScore | null = null;
+      try {
+        best = await scoreSightingAsHotspot(recent[0]);
+        setTopHotspot(best);
+      } catch (error) {
+        warnings.push(getAxiosFailureLabel(error));
+        setTopHotspot(null);
+      }
 
       const topTarget = buildDiscoveryFeed(recent, list)[0];
       if (!topTarget) {
@@ -59,13 +93,26 @@ export const DashboardScreen = () => {
         setWarningVisible(true);
       }
 
-      const aiSummary = await buildDashboardSummary({
-        species: topTarget.commonName,
-        score: best.score.total,
-        weather: "Wind and rain evaluated from local weather feed",
-        localFoodContext: "Nearby ecological observations analyzed",
-      });
-      setSummary(aiSummary);
+      try {
+        const aiSummary = await buildDashboardSummary({
+          species: topTarget.commonName,
+          score: best?.score.total ?? 50,
+          weather: "Wind and rain evaluated from local weather feed",
+          localFoodContext: "Nearby ecological observations analyzed",
+        });
+        setSummary(aiSummary);
+      } catch (error) {
+        warnings.push(getAxiosFailureLabel(error));
+        setSummary(DEFAULT_SUMMARY);
+      }
+
+      if (warnings.length > 0) {
+        const uniqueWarnings = [...new Set(warnings)];
+        Alert.alert(
+          "Refresh partially complete",
+          `Discovery targets loaded, but these integrations failed: ${uniqueWarnings.join(", ")}. Check API keys in .env.`,
+        );
+      }
     } catch (error) {
       Alert.alert("Refresh failed", String(error));
     }

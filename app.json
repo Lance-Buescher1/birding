@@ -3,6 +3,7 @@
     "name": "birding",
     "slug": "birding",
     "version": "1.0.0",
+    "sdkVersion": "54.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "assetBundlePatterns": [
@@ -17,14 +18,7 @@
       }
     },
     "plugins": [
-      "expo-notifications",
-      "expo-document-picker",
-      "expo-sharing"
+      "expo-notifications"
     ]
   }
-}
-{
-  "plugins": [
-    "expo-sharing"
-  ]
 }

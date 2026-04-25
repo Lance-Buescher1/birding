@@ -1,5 +1,5 @@
-import { json2csv } from "json-2-csv";
 import { FieldLogEntry } from "@/types/domain";
+import { escapeCsvValue } from "@/utils/csv/csvRuntimeUtils";
 import { EBIRD_IMPORT_HEADERS } from "@/utils/csv/ebirdHeaders";
 
 type EbirdCsvRecord = Record<(typeof EBIRD_IMPORT_HEADERS)[number], string | number>;
@@ -24,7 +24,11 @@ const toRecord = (entry: FieldLogEntry): EbirdCsvRecord => ({
 });
 
 export const formatFieldLogsCsv = async (logs: FieldLogEntry[]): Promise<string> => {
-  return json2csv(logs.map(toRecord), {
-    keys: [...EBIRD_IMPORT_HEADERS],
+  const headerLine = EBIRD_IMPORT_HEADERS.join(",");
+  const bodyLines = logs.map((entry) => {
+    const record = toRecord(entry);
+    return EBIRD_IMPORT_HEADERS.map((header) => escapeCsvValue(record[header])).join(",");
   });
+
+  return [headerLine, ...bodyLines].join("\n");
 };

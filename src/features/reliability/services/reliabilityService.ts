@@ -9,11 +9,21 @@ const windLooksMigrationFriendly = (degrees: number): boolean => {
 };
 
 export const scoreSightingAsHotspot = async (sighting: RecentSighting): Promise<HotspotScore> => {
-  const weather = await fetchWeatherSnapshot(sighting.latitude, sighting.longitude);
-  const [foodSourceMatch, withinGoldenHour] = await Promise.all([
+  const [weatherResult, foodResult, goldenHourResult] = await Promise.allSettled([
+    fetchWeatherSnapshot(sighting.latitude, sighting.longitude),
     hasFoodSourceMatch(sighting.latitude, sighting.longitude, "berry"),
     isWithinGoldenHour(sighting.latitude, sighting.longitude),
   ]);
+
+  const weather =
+    weatherResult.status === "fulfilled"
+      ? weatherResult.value
+      : {
+          windDegrees: 0,
+          isHeavyRain: false,
+        };
+  const foodSourceMatch = foodResult.status === "fulfilled" ? foodResult.value : false;
+  const withinGoldenHour = goldenHourResult.status === "fulfilled" ? goldenHourResult.value : false;
 
   const score = calculateBirdingScore({
     sighting,
