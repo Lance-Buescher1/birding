@@ -1,3 +1,8 @@
 .env
 AGENT.md
 .cursorrules
+node_modules
+.expo
+dist
+npm-debug.log*
+package-lock.json
